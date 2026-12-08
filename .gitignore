@@ -1,0 +1,13 @@
+# Nota interna para el equipo (no se publica)
+comparacion_parametros.md
+# LaTeX auxiliares
+*.aux
+*.log
+*.out
+*.synctex.gz
+# Bloqueos de SolidWorks/Office y Python
+~$*
+__pycache__/
+*.pyc
+# Objetos de compilación del solver
+*.o

@@ -1,0 +1,11 @@
+pieza,material,volumen_cm3,masa_estimada_kg
+01_volante,Aluminio,1198.2,3.24
+02_eje_superior,Acero AISI 1045,361.3,2.84
+03_sensor_torsion,Acero de resorte,174.7,1.37
+04_motor_reductor,Aluminio,1936.4,5.23
+05_eje_intermedio,Acero AISI 1045,195.6,1.54
+06_pinon,Acero AISI 4140,9.0,0.07
+07_cremallera_carcasa,Acero AISI 4140,1123.8,8.82
+08_bieletas,Acero forjado,179.9,1.41
+09_manguetas,Fundición nodular,1393.1,9.89
+10_ruedas_referencia,Referencia,105293.6,0.00

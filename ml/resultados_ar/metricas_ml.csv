@@ -1,0 +1,4 @@
+Modelo,MSE (N·m²),MAE (N·m),R²,Inferencia (ms)
+Regresión lineal,0.0467,0.1540,0.9545,0.4050
+Random Forest,0.0504,0.1531,0.9508,14.7559
+MLP (32-32),0.0580,0.1603,0.9434,0.3021

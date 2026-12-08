@@ -1,0 +1,477 @@
+\documentclass[conference,a4paper]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla,es-nodecimaldot]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,babel}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figs/}}
+
+% Marca visible para lo que aún falta completar antes de la entrega
+\newcommand{\pendiente}[1]{\textcolor{red}{\textbf{[Pendiente: #1]}}}
+
+\begin{document}
+
+\title{Smartización de una columna de dirección asistida eléctrica (C-EPS) mediante control predictivo no lineal, aprendizaje automático y modelado cinemático}
+
+\author{
+\IEEEauthorblockN{Erick Calle\IEEEauthorrefmark{1},
+Eloy Cristian Sarabia Yapuchura\IEEEauthorrefmark{1},
+Boris Ivan Machaca Tancara\IEEEauthorrefmark{1}}
+\IEEEauthorblockA{\IEEEauthorrefmark{1}MEC-650 Mecatrónica II, Ingeniería Mecánica y Electromecánica\\
+Universidad Mayor de San Andrés (UMSA), La Paz, Bolivia}
+}
+
+\maketitle
+
+\begin{abstract}
+Se presenta la smartización de una columna de dirección asistida eléctrica (C-EPS) para vehículos tipo \emph{car-like} que circulan con perfiles de velocidad variables. Un controlador predictivo no lineal (NMPC), generado con ACADO Toolkit y ejecutado con el esquema \emph{Real-Time Iteration} a 50~Hz, calcula el torque de asistencia del motor a partir de un modelo de seis estados que acopla la dinámica lateral del vehículo, con llanta de Pacejka, y la dinámica de la columna. La asistencia se escala con la velocidad, de 1 a 0,3. El sistema se validó en el simulador CARLA en cinco perfiles de conducción: el solver convergió en las 9\,206 iteraciones registradas y el torque medio de asistencia bajó de 1,13~N$\cdot$m a baja velocidad a 0,58~N$\cdot$m a alta velocidad. Un modelo Random Forest entrenado con esos registros reproduce el torque del NMPC con $R^2=0{,}55$ en una corrida no vista, como respaldo de bajo costo. El trabajo integra el modelo CAD del mecanismo columna--piñón--cremallera, su cinemática directa e inversa con la convención de Denavit--Hartenberg, el aprendizaje automático y el control.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Dirección asistida eléctrica, NMPC, ACADO, CARLA, Denavit--Hartenberg, aprendizaje automático.
+\end{IEEEkeywords}
+
+%======================================================================
+\section{Introducción}
+
+La dirección es el subsistema que permite corregir la estabilidad lateral de un vehículo cuando esta se pierde por derrape o por cambios bruscos de velocidad~\cite{chatrath2020}. Los sistemas de dirección asistida eléctrica (EPS) han reemplazado a los hidráulicos por su menor mantenimiento y porque habilitan funciones como el estacionamiento asistido y el mantenimiento de carril~\cite{shi2024}.
+
+La dinámica de un vehículo \emph{car-like} cambia fuertemente con la velocidad longitudinal. Los controladores clásicos, como el PID, se sintonizan para velocidad casi constante; ante frenadas, aceleraciones en curva o tráfico urbano pierden sintonía, lo que produce pérdida de precisión en el seguimiento, inestabilidad lateral y un torque de asistencia poco suave~\cite{wang2023}.
+
+Una columna EPS ya cuenta con sensor de torque, sensor de ángulo y motor. Smartizarla significa darle: (i)~un algoritmo que anticipe el comportamiento del vehículo, (ii)~un modelo de datos que aprenda del lazo de control, y (iii)~un modelo mecánico verificable. Este trabajo parte del controlador NMPC desarrollado en~\cite{sarabia2026} y lo extiende con los cuatro pilares de la mecatrónica: diseño asistido por computadora (CAD), cinemática directa e inversa, aprendizaje automático (ML) y control.
+
+%======================================================================
+\section{Estado del arte}
+
+La Tabla~\ref{tab:sota} resume los trabajos revisados. Todos abordan el control de la EPS o la estabilidad lateral, pero ninguno integra en un mismo producto el modelo mecánico de la columna, su cinemática, un modelo de datos y un NMPC dependiente de la velocidad. Esa es la brecha que aborda este trabajo.
+
+\begin{table}[t]
+\centering
+\caption{Trabajos relacionados y su limitación frente a la propuesta}
+\label{tab:sota}
+\footnotesize
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.45cm}>{\raggedright\arraybackslash}p{3.05cm}>{\raggedright\arraybackslash}p{2.9cm}}
+\toprule
+Trabajo & Enfoque & Limitación \\
+\midrule
+\cite{mule2018} & Desarrollo de EPAS; torque y corriente máximos ante \emph{slip} & No usa control predictivo \\
+\cite{shi2024} & Mantenimiento de carril con observador por modo deslizante & Sin restricciones explícitas \\
+\cite{isah} & Revisión de EPS y propuesta MPC & Solo simulación numérica \\
+\cite{musa2021} & Revisión de MPC para ADAS & Sin implementación \\
+\cite{prado2020} & NMPC tipo tubo con interacción llanta--terreno & Robot \emph{skid-steer}, no dirección \\
+\cite{kissai2017} & Modelos de llanta: Pacejka, cepillo, lineal & Solo modelado \\
+\cite{kim2023} & MPC de \emph{torque vectoring} en EV 4WD & Actúa en ruedas, no en la columna \\
+\cite{zhao2019} & Estabilidad con energía de deslizamiento & Requiere motor por rueda \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%======================================================================
+\section{Metodología}
+
+\subsection{Producto y arquitectura}
+
+El producto smartizado es la columna C-EPS de un vehículo de pasajeros (Fig.~\ref{fig:eps}). La Fig.~\ref{fig:arq} muestra cómo los cuatro pilares trabajan en un mismo lazo: el conductor aplica el torque $T_h$; la barra de torsión mide $\theta_h$ y $T_h$; el NMPC calcula el torque de asistencia $T_m$, escalado por $k_{assist}$; un regresor ML entrega un $T_m$ de respaldo; el motor mueve el mecanismo piñón--cremallera, que gira las ruedas un ángulo $\delta$; y el vehículo realimenta $v_x$, $\gamma$ y $\beta$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{SteeringSystem.png}
+\caption{Esquema de la columna EPS y sus parámetros~\cite{sarabia2026}.}
+\label{fig:eps}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize, >={Stealth[length=4pt]},
+  blk/.style={draw, rounded corners=2pt, minimum width=1.75cm, minimum height=0.75cm, align=center},
+  pil/.style={blk, draw=blue!70!black, fill=blue!8, thick}]
+\node[blk] (con) {Conductor};
+\node[blk, right=0.45cm of con] (sen) {Sensores\\(torsión)};
+\node[pil, right=0.45cm of sen] (nmpc) {NMPC\\\textbf{Control}};
+\node[blk, below=0.55cm of nmpc] (mot) {Motor EPS};
+\node[pil, below=0.55cm of sen] (ml) {Regresor\\\textbf{ML}};
+\node[pil, below=0.55cm of mot] (mec) {Piñón--crem.\\\textbf{CAD y DH}};
+\node[blk, left=0.45cm of mec] (veh) {Vehículo\\(CARLA)};
+\draw[->] (con) -- node[above]{$T_h$} (sen);
+\draw[->] (sen) -- node[above]{$\theta_h$} (nmpc);
+\draw[->] (nmpc) -- node[right]{$T_m k_{assist}$} (mot);
+\draw[->] (sen) -- (ml);
+\draw[->, dashed] (ml) -- (mot);
+\draw[->] (mot) -- node[right]{$T_m$} (mec);
+\draw[->] (mec) -- node[above]{$\delta$} (veh);
+\draw[->] (veh.west) -| node[pos=0.25, above]{$v_x,\gamma,\beta$} (con.south);
+\end{tikzpicture}
+\caption{Arquitectura de la C-EPS smartizada. En azul, los bloques de cada pilar; la línea discontinua es el torque de respaldo del regresor ML.}
+\label{fig:arq}
+\end{figure}
+
+\subsection{Pilar 1: Diseño asistido por computadora}
+
+El ensamble se modeló de forma paramétrica en Python con CadQuery y se exportó a STEP, que se abre en SolidWorks, y a STL por pieza. Usa las mismas medidas que la cinemática: piñón de radio primitivo $r_p = 7{,}5$~mm con 7 dientes, brazo de dirección $l_a = 0{,}15$~m, bieletas $l_b = 0{,}30$~m, columna de 0,60~m inclinada $25^\circ$ y vía de 1,58~m. La Fig.~\ref{fig:cad} muestra las cuatro vistas y la Tabla~\ref{tab:bom} la lista de piezas, con la masa estimada a partir del volumen del modelo: 34,4~kg en total, sin contar las ruedas.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{vistas_cad.png}
+\caption{Ensamble CAD de la columna C-EPS: vistas isométrica, frontal, lateral izquierda y superior. Volante (negro), sensor de torsión (amarillo), motor y reductor (azul), piñón (rojo), cremallera, bieletas y manguetas; las ruedas, semitransparentes, son solo de referencia.}
+\label{fig:cad}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\caption{Lista de piezas, materiales y masa estimada del ensamble C-EPS}
+\label{tab:bom}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{c>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{2.5cm}r}
+\toprule
+N.º & Pieza & Material & Masa (kg) \\
+\midrule
+1 & Volante & Aluminio & 3,24 \\
+2 & Eje superior y camisa de columna & Acero AISI 1045 & 2,84 \\
+3 & Barra de torsión y sensor & Acero de resorte & 1,37 \\
+4 & Motor y reductor sinfín & Aluminio & 5,23 \\
+5 & Eje intermedio estriado con juntas U & Acero AISI 1045 & 1,54 \\
+6 & Piñón (7 dientes) & Acero AISI 4140 & 0,07 \\
+7 & Cremallera y carcasa & Acero AISI 4140 & 8,82 \\
+8 & Bieletas (2) & Acero forjado & 1,41 \\
+9 & Manguetas (2) & Fundición nodular & 9,89 \\
+10 & Ruedas & Referencia & -- \\
+\midrule
+ & Total & & 34,41 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Restricciones de ensamble y grados de libertad.} La Tabla~\ref{tab:mates} da las uniones del mecanismo y las relaciones de posición equivalentes en SolidWorks. Con el criterio de Kutzbach para mecanismos espaciales, $M = 6(n-1) - \sum_i (6 - f_i)$, el mecanismo tiene $n = 10$ eslabones (incluido el chasis) y las uniones restringen $\sum (6-f_i) = 51$, de modo que $M = 54 - 51 = 3$. Dos de esos grados son pasivos: cada bieleta puede girar sobre su propio eje entre sus dos rótulas sin mover nada más. El grado de libertad efectivo es uno, el ángulo de volante $\theta_h$. El motor no agrega un grado de libertad cinemático, porque actúa sobre la misma columna.
+
+\begin{table}[t]
+\centering
+\caption{Uniones del mecanismo y relaciones de posición}
+\label{tab:mates}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{1.5cm}>{\raggedright\arraybackslash}p{2.9cm}c}
+\toprule
+Unión & Junta & Relación de posición & $f$ \\
+\midrule
+Columna -- chasis & Revoluta & Concéntrica + coincidente & 1 \\
+Columna -- eje interm. & Cardán (U) & Junta universal & 2 \\
+Eje interm. (estriado) & Prismática & Concéntrica + deslizante & 1 \\
+Eje interm. -- piñón & Cardán (U) & Junta universal & 2 \\
+Piñón -- carcasa & Revoluta & Concéntrica + coincidente & 1 \\
+Piñón -- cremallera & Engrane & Piñón y cremallera ($r_p$) & 5 \\
+Cremallera -- carcasa & Prismática & Concéntrica & 1 \\
+Cremallera -- bieleta (2) & Esférica & Coincidente punto--punto & 3 \\
+Bieleta -- mangueta (2) & Esférica & Coincidente punto--punto & 3 \\
+Mangueta -- chasis (2) & Revoluta & Concéntrica + coincidente & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Pilar 2: Cinemática directa e inversa}
+
+La cadena cinemática va del volante a la rueda: columna y piñón (revoluta) $\rightarrow$ cremallera (prismática) $\rightarrow$ mangueta (revoluta). El efector final es el plano de la rueda delantera y la variable de salida es el ángulo de rueda $\delta$. La Tabla~\ref{tab:dh} da los parámetros de Denavit--Hartenberg.
+
+\begin{table}[t]
+\centering
+\caption{Parámetros de Denavit--Hartenberg de la cadena de dirección}
+\label{tab:dh}
+\footnotesize
+\begin{tabular}{cccccc}
+\toprule
+$i$ & Junta & $\theta_i$ & $d_i$ & $a_i$ & $\alpha_i$ \\
+\midrule
+1 & R & $\theta_h$ & $d_1$ & 0 & $\alpha_c$ \\
+2 & P & $90^\circ$ & $d_2 = r_p\theta_h$ & 0 & $90^\circ$ \\
+3 & R & $\delta$ & 0 & $l_b$ & 0 \\
+4 & Fija & 0 & 0 & $l_a$ & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los valores de diseño propuestos son $d_1 = 0{,}60$~m, $\alpha_c = 25^\circ$, $r_p = 7{,}5$~mm, $l_a = 0{,}15$~m y $l_b = 0{,}30$~m, elegidos para que $l_a/r_p = 20$ coincida con la relación de dirección del solver. Para el vehículo se usan los valores nominales del Lincoln MKZ 2017: $L = 2{,}85$~m y $w = 1{,}58$~m. El modelo CAD de la Fig.~\ref{fig:cad} usa exactamente estas medidas.
+
+\textbf{Cinemática directa.} Cada eslabón tiene la matriz homogénea
+\begin{equation}
+A_i = R_z(\theta_i)\,T_z(d_i)\,T_x(a_i)\,R_x(\alpha_i),
+\end{equation}
+y la pose de la rueda es $T_0^4 = A_1 A_2 A_3 A_4$. El giro del volante desplaza la cremallera $x_r = r_p\theta_h$ y la bieleta gira la mangueta:
+\begin{equation}
+\delta = \arcsin\!\left(\frac{x_r}{l_a}\right) \approx \frac{r_p}{l_a}\,\theta_h = \frac{\theta_h}{N},
+\label{eq:directa}
+\end{equation}
+donde $N$ es la relación de dirección; el solver usa $N=20$.
+
+\textbf{Cinemática inversa.} Para una curva de radio $R$, distancia entre ejes $L$ y vía $w$, la geometría de Ackermann da el ángulo de cada rueda,
+\begin{equation}
+\delta_i = \arctan\frac{L}{R - w/2}, \qquad \delta_o = \arctan\frac{L}{R + w/2},
+\end{equation}
+e invirtiendo~\eqref{eq:directa} se obtiene el ángulo de volante requerido:
+\begin{equation}
+\theta_h = \frac{l_a}{r_p}\sin\delta \approx N\delta.
+\end{equation}
+
+\textbf{Resultados cinemáticos.} La Fig.~\ref{fig:cin} muestra ambas relaciones. Para $\theta_h = 90^\circ$ la cremallera se desplaza 11,78~mm y la rueda gira $4{,}505^\circ$, frente a $4{,}500^\circ$ de la aproximación lineal. En todo el recorrido de $\pm 700^\circ$ la aproximación lineal se aleja como máximo $2{,}65^\circ$ de la relación exacta, y aplicar la directa y luego la inversa recupera $\theta_h$ con un error de $1{,}8\times10^{-15}$~rad. Con un ángulo máximo de rueda de $35^\circ$, el volante debe girar $657^\circ$ y el radio de giro mínimo es de 4,86~m. La Tabla~\ref{tab:inv} da el ángulo de volante que exige cada radio de curva.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{cinematica.png}
+\caption{(a) Cinemática directa: ángulo de rueda exacto y aproximación lineal. (b) Cinemática inversa: ángulo de volante requerido según el radio de giro, para el Lincoln MKZ.}
+\label{fig:cin}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Cinemática inversa para radios de giro típicos}
+\label{tab:inv}
+\footnotesize
+\begin{tabular}{ccccc}
+\toprule
+$R$ (m) & $\delta_i$ ($^\circ$) & $\delta_o$ ($^\circ$) & $\theta_h$ interior ($^\circ$) & $\theta_h$ bicicleta ($^\circ$) \\
+\midrule
+5 & 34,10 & 26,21 & 642,4 & 567,5 \\
+10 & 17,19 & 14,80 & 338,8 & 314,1 \\
+20 & 8,44 & 7,81 & 168,2 & 161,7 \\
+50 & 3,31 & 3,21 & 66,3 & 65,2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Pilar 3: Aprendizaje automático}
+
+Se entrena un modelo de regresión supervisada que imita al NMPC: predice $T_m$ a partir del estado medido. Su valor para el producto es doble: sirve de respaldo si el solver no converge dentro del periodo de muestreo, y permite llevar la asistencia a un microcontrolador sin el solver de optimización.
+
+\begin{itemize}
+\item \textbf{Entradas (28):} $v_x$, $\gamma$, $\theta_h$, $\dot\theta_h$, $\theta_m$, $T_h$, $k_{assist}$ y la referencia $\theta_{h,ref}$, más las 5 muestras anteriores (0,1~s) de $\theta_{h,ref}$, $\theta_h$, $\dot\theta_h$ y $T_h$.
+\item \textbf{Salida:} $T_m$ aplicado por el NMPC.
+\item \textbf{Datos:} 3 corridas en CARLA a 50~Hz, 9\,206 muestras con el solver convergido. Las corridas 1 y 2 se usan para entrenar y la 3 para probar, de modo que no se mezclan muestras vecinas en el tiempo.
+\item \textbf{Modelos:} regresión lineal (referencia), Random Forest de 200 árboles y perceptrón multicapa de 32--32 neuronas, con scikit-learn~\cite{sklearn}.
+\item \textbf{Métricas:} MSE, MAE, $R^2$ y tiempo de inferencia.
+\end{itemize}
+
+\subsection{Pilar 4: Control predictivo no lineal}
+
+\textbf{Modelo de la planta.} El estado es $x = [\beta,\ \gamma,\ \theta_h,\ \dot\theta_h,\ \theta_m,\ \dot\theta_m]^T$, la entrada manipulada es $u = T_m$ y las perturbaciones son el torque del conductor $T_h$, el deslizamiento $s$ y la velocidad $v_x$. El modelo acopla el chasis de dos grados de libertad con la columna~\cite{sarabia2026}:
+\begin{align}
+\dot\beta &= \frac{F_{yf}\cos(\theta_m/N) + F_{yr}}{m\,v_x} - \gamma, \\
+\dot\gamma &= \frac{l_f F_{yf}\cos(\theta_m/N) - l_r F_{yr}}{I_z}, \\
+I_h\ddot\theta_h &= T_h - C_h\dot\theta_h - K_h(\theta_h - \theta_m), \\
+I_m\ddot\theta_m &= T_m - C_m\dot\theta_m - K_h(\theta_m - \theta_h) \nonumber\\
+&\quad - F_m\tan\!\left(\tfrac{\theta_m}{C_{sf}/180}\right) - \tfrac{\zeta}{N}F_{yf}.
+\end{align}
+Las fuerzas laterales siguen una fórmula mágica de Pacejka~\cite{pacejka2012} simplificada, $F_{y} = D_y \sin\!\big(C_y \arctan(B_y\alpha)\big) + s$, con $B_y = 10$, $C_y = 1{,}3$ y ángulos de deriva linealizados
+\begin{equation}
+\alpha_f = \frac{\theta_m}{N} - \beta - \frac{l_f\gamma}{v_x}, \qquad \alpha_r = -\beta + \frac{l_r\gamma}{v_x}.
+\end{equation}
+La Tabla~\ref{tab:param} da los parámetros tal como están en el código generado por ACADO, que son los que se simularon.
+
+\begin{table}[t]
+\centering
+\caption{Parámetros del modelo implementado en el solver}
+\label{tab:param}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{l>{\raggedright\arraybackslash}p{4.0cm}r}
+\toprule
+Símbolo & Descripción & Valor \\
+\midrule
+$m$, $I_z$ & Masa e inercia de guiñada & 1500 kg, 2500 kg$\cdot$m$^2$ \\
+$l_f$, $l_r$ & Distancia del CG a cada eje & 1,2 m, 1,6 m \\
+$I_h$, $C_h$ & Inercia y amortiguamiento del volante & 0,2; 0,1 \\
+$K_h$ & Rigidez de la barra de torsión & 120 N$\cdot$m/rad \\
+$I_m$, $C_m$ & Inercia y amortiguamiento del motor & 0,05; 0,2 \\
+$F_m$, $C_{sf}/180$ & Fricción del motor & 0,5 N$\cdot$m; 0,318 rad \\
+$\zeta/N$ & Brazo de autoalineación / relación & 0,05 \\
+$N$ & Relación de dirección & 20 \\
+$D_y$ & Pico de fuerza lateral (normalizado) & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los valores de la Tabla~\ref{tab:param} son los del solver generado con ACADO que se ejecutó en CARLA, por lo que son los que corresponden a todos los resultados de este artículo. En \cite{sarabia2026} se reportan valores nominales distintos para la columna ($I_h$, $I_m$, $C_h$, $C_{sf}$, $F_m$, $N=16$); se adoptan los del solver para que modelo, simulación y análisis sean coherentes entre sí.
+
+\textbf{Problema de control óptimo.} En cada instante se resuelve
+\begin{equation}
+\min_{u}\ \sum_{i=0}^{H_p-1}\!\left(\|y_i - y_{ref}\|_Q^2 + R\,T_{m,i}^2\right) + \|y_{H_p} - y_{ref}\|_{Q_N}^2,
+\end{equation}
+sujeto al modelo y a $|T_m|\le 5$~N$\cdot$m, con $y = [\beta,\ \gamma,\ \theta_h]^T$, $y_{ref} = [0,\ 0,\ \theta_{h,ref}]^T$, $Q = \mathrm{diag}(100,\,50,\,10)$, $R = 1$ y $Q_N = \mathrm{diag}(200,\,100,\,20)$.
+
+\textbf{Implementación.} El problema se discretiza con \emph{multiple shooting} ($H_p = 20$, $T_s = 20$~ms, horizonte de 0,4~s) y se resuelve con SQP de Gauss--Newton en esquema \emph{Real-Time Iteration}~\cite{diehl2005}. El código C se genera con ACADO Toolkit~\cite{acado} y los QP se resuelven con qpOASES~\cite{qpoases}. Un script en Python llama al solver mediante \texttt{ctypes} y lo conecta con el simulador CARLA~\cite{carla}. La salida se suaviza con un límite de cambio de 0,4~N$\cdot$m por paso y se escala con
+\begin{equation}
+k_{assist} = \mathrm{sat}_{[0{,}3,\,1]}\!\left(1 - 0{,}7\,\frac{v_x}{28}\right).
+\end{equation}
+
+\textbf{Análisis de estabilidad.} El modelo se linealiza en el equilibrio $x = 0$, $T_m = 0$ ($T_h = 0$, $s = 0$) para $v_x$ = 5, 10, 20 y 28~m/s, y se discretiza con retenedor de orden cero. Cerca del equilibrio la restricción $|T_m|\le 5$ está inactiva, y una iteración RTI equivale a un MPC lineal sin restricciones, cuya ley es $T_m = -K x$, con $K$ el primer paso de la recursión de Riccati de 20 pasos con los mismos $Q$, $R$ y $Q_N$. Con la ganancia de asistencia, el lazo cerrado es
+\begin{equation}
+x_{k+1} = \big(A_d - k_{assist}(v_x)\,B_d K\big)\,x_k ,
+\end{equation}
+y es asintóticamente estable si todos sus autovalores cumplen $|\lambda| < 1$.
+
+%======================================================================
+\section{Resultados y discusión}
+
+\subsection{Control NMPC en CARLA}
+
+Las pruebas se hicieron con un Lincoln MKZ en CARLA (Fig.~\ref{fig:carla}) en cinco perfiles: MANUAL y PERF\_1 a PERF\_4, con consignas de 5, 10, 20 y 28~m/s. El NMPC convergió en el 100\,\% de las 9\,206 iteraciones registradas. La Fig.~\ref{fig:resultados} muestra una corrida completa: al subir la velocidad, $k_{assist}$ baja hasta 0,45 y el torque de asistencia se vuelve más moderado.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{C5_Carla_RTI.png}
+\caption{Vehículo Lincoln MKZ controlado por el NMPC en CARLA.}
+\label{fig:carla}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{resultados_carla.png}
+\caption{Corrida 3: velocidad, ganancia de asistencia y torque del NMPC por perfil.}
+\label{fig:resultados}
+\end{figure}
+
+La Tabla~\ref{tab:perfiles} resume los tres registros. El torque medio de asistencia es mayor a baja velocidad (1,13~N$\cdot$m en PERF\_1) y menor a alta velocidad (0,58~N$\cdot$m en PERF\_4), que es el comportamiento esperado de una EPS: más ayuda al maniobrar y más firmeza en carretera. Ningún perfil saturó el límite de $\pm 5$~N$\cdot$m.
+
+\begin{table}[t]
+\centering
+\caption{Resultados por perfil de conducción (3 corridas)}
+\label{tab:perfiles}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lccccc}
+\toprule
+Perfil & Muestras & $\bar v_x$ / máx. & $k_{assist}$ & $|T_m|$ máx. & $|T_m|$ medio \\
+ & & (m/s) & & (N$\cdot$m) & (N$\cdot$m) \\
+\midrule
+MANUAL & 1\,079 & 2,8 / 11,3 & 0,72--1,00 & 3,49 & 0,26 \\
+PERF\_1 & 1\,681 & 2,7 / 10,6 & 0,74--0,95 & 4,50 & 1,13 \\
+PERF\_2 & 1\,894 & 6,3 / 6,8 & 0,83--0,94 & 4,18 & 0,87 \\
+PERF\_3 & 2\,598 & 12,4 / 17,0 & 0,58--1,00 & 4,52 & 0,62 \\
+PERF\_4 & 1\,954 & 18,8 / 24,1 & 0,40--0,71 & 2,93 & 0,58 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los perfiles no alcanzaron siempre su consigna (PERF\_2 promedió 6,3~m/s y PERF\_4 llegó a 24,1~m/s), porque la aceleración se aplica desde el teclado. Además, el torque del conductor $T_h$ es una señal sintética derivada del teclado (máximo 0,52~N$\cdot$m), no una medición.
+
+\subsection{Estabilidad del lazo}
+
+El lazo cerrado es asintóticamente estable en las cuatro velocidades: el radio espectral máximo es 0,99993 a 5~m/s y 0,99999 a 28~m/s. El sistema linealizado tiene tres modos oscilatorios (Tabla~\ref{tab:modos}). El NMPC actúa sobre todo en el modo de la columna: a 5~m/s sube su amortiguamiento de 0,236 a 0,386 y desplaza su parte real de $-0{,}59$ a $-1{,}36$~s$^{-1}$ (Fig.~\ref{fig:polos}). A mayor velocidad, $k_{assist}$ reduce la ganancia efectiva y el amortiguamiento baja a 0,294 a 28~m/s; la reducción es progresiva y el lazo nunca pierde estabilidad.
+
+\begin{table}[t]
+\centering
+\caption{Modos del sistema linealizado: polo en s$^{-1}$ y amortiguamiento $\zeta$}
+\label{tab:modos}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llcc}
+\toprule
+$v_x$ & Modo & Lazo abierto & Lazo cerrado \\
+\midrule
+5 m/s & Columna & $-0{,}59 \pm 2{,}45j$ ($0{,}236$) & $-1{,}36 \pm 3{,}26j$ ($0{,}386$) \\
+ & Lateral & $-0{,}0037 \pm 0{,}047j$ ($0{,}078$) & sin cambio \\
+ & Motor & $-1{,}66 \pm 55{,}0j$ ($0{,}030$) & sin cambio \\
+\midrule
+28 m/s & Columna & $-0{,}59 \pm 2{,}45j$ ($0{,}236$) & $-0{,}86 \pm 2{,}78j$ ($0{,}294$) \\
+ & Lateral & $-0{,}0007 \pm 0{,}047j$ ($0{,}014$) & sin cambio \\
+ & Motor & $-1{,}66 \pm 55{,}0j$ ($0{,}030$) & sin cambio \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\columnwidth]{polos.png}
+\caption{Polos del modo de la columna en lazo abierto y en lazo cerrado con $k_{assist}(v_x)$.}
+\label{fig:polos}
+\end{figure}
+
+El modo lateral ($\beta$, $\gamma$) queda prácticamente igual en lazo cerrado y su amortiguamiento cae de 0,078 a 0,014 al subir la velocidad. La causa está en el modelo del solver: la fuerza lateral está normalizada ($D_y = 1$~N) frente a una masa de 1500~kg, así que el motor casi no influye en $\beta$ y $\gamma$ (la matriz de controlabilidad tiene un número de condición del orden de $10^{13}$). Para que el NMPC regule de verdad la estabilidad lateral, $D_y$ debe escalarse a la fuerza física de la llanta, $\mu F_z$, del orden de miles de newtons, y regenerarse el solver.
+
+\subsection{Modelo de aprendizaje automático}
+
+La Tabla~\ref{tab:ml} compara los modelos en la corrida de prueba (3\,438 muestras). El Random Forest obtiene el mejor ajuste, con $R^2 = 0{,}55$ y un error medio de 0,42~N$\cdot$m. Sigue la forma del torque del NMPC pero subestima los picos (Fig.~\ref{fig:ml}). Por perfil, su $R^2$ va de 0,42 (PERF\_4) a 0,58 (PERF\_3). La variable más influyente es $\theta_h$, con el 62\,\% de la importancia. Los tres modelos caben en el presupuesto de 20~ms del lazo; el perceptrón multicapa es el más rápido.
+
+\begin{table}[t]
+\centering
+\caption{Métricas de los modelos en la corrida de prueba}
+\label{tab:ml}
+\footnotesize
+\begin{tabular}{lcccc}
+\toprule
+Modelo & MSE & MAE & $R^2$ & Inferencia \\
+ & (N$^2$m$^2$) & (N$\cdot$m) & & (ms) \\
+\midrule
+Random Forest & 0,466 & 0,415 & 0,545 & 13,9 \\
+MLP (32--32) & 0,573 & 0,465 & 0,441 & 0,30 \\
+Regresión lineal & 0,983 & 0,648 & 0,042 & 0,40 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.68\textwidth]{tm_real_vs_predicho.png}\hfill
+\includegraphics[width=0.3\textwidth]{dispersion_tm.png}
+\caption{Izquierda: torque del NMPC y predicción del Random Forest en la corrida de prueba. Derecha: dispersión entre ambos; la diagonal es la predicción perfecta.}
+\label{fig:ml}
+\end{figure*}
+
+El $R^2$ está limitado porque los registros no guardan $\dot\theta_m$ ni el estado interno del filtro de salida. Una variante que recibe además el $T_m$ del paso anterior alcanza $R^2 = 0{,}95$, pero repetir el valor anterior sin modelo da $R^2 = 0{,}954$; por ello no se considera una mejora real.
+
+%======================================================================
+\section{Conclusiones y trabajo futuro}
+
+Se smartizó una columna C-EPS integrando los cuatro pilares de la mecatrónica en un mismo lazo. El NMPC funciona en tiempo real a 50~Hz en CARLA, converge en todas las iteraciones y reduce la asistencia con la velocidad: el torque medio pasa de 1,13 a 0,58~N$\cdot$m entre el perfil más lento y el más rápido. El lazo linealizado es estable en todo el rango de 5 a 28~m/s, y el NMPC sube el amortiguamiento del modo de la columna de 0,236 a 0,386. Un Random Forest reproduce ese torque con $R^2 = 0{,}55$ en una corrida no vista y puede servir de respaldo. La cadena volante--cremallera--rueda se describió con parámetros de Denavit--Hartenberg y su cinemática directa e inversa.
+
+Como trabajo futuro se propone: escalar la fuerza lateral del modelo a su valor físico para que el NMPC controle también la dinámica lateral; registrar $\dot\theta_m$ para mejorar el modelo de ML; medir el torque del conductor con un sensor real; estimar en línea el coeficiente de fricción del terreno; y validar el controlador sobre una columna EPS física con una plataforma embebida.
+
+\textbf{Disponibilidad del código.} El modelo CAD (STEP, STL y ensamble de SolidWorks), los scripts de cinemática, aprendizaje automático y estabilidad, el código de simulación en CARLA con el solver NMPC y los registros de datos están disponibles en el repositorio público del proyecto~\cite{repo}.
+
+%======================================================================
+\begin{thebibliography}{99}
+
+\bibitem{sarabia2026} E. C. Sarabia Yapuchura, ``Control predictivo basado en modelo para la dirección eléctrica asistida en vehículos tipo car-like con perfiles de velocidad variables,'' Tesis de maestría, Universidad Pública de El Alto, El Alto, Bolivia, 2026.
+
+\bibitem{chatrath2020} K. Chatrath, Y. Zheng y B. Shyrokau, ``Vehicle dynamics control using model predictive control allocation combined with an adaptive parameter estimator,'' \emph{SAE Int. J. Connected Automated Veh.}, 2020.
+
+\bibitem{shi2024} S. Shi y G. Chen, ``Lane keeping assistance for electric power steering systems based on the robust sliding mode observer,'' \emph{J. Eng. Sci. Technol. Rev.}, 2024.
+
+\bibitem{wang2023} S. Wang, J. Guo, Y. Mao, H. Wang y J. Fan, ``Research on the model predictive trajectory tracking control of unmanned ground tracked vehicles,'' \emph{Drones}, 2023.
+
+\bibitem{mule2018} A. Mule, J. K. Sinha, S. Matsagar y S. Salunkhe, ``Development of safe and sustainable EPAS (electric power assist steering) system for emerging markets,'' \emph{SAE Int. J. Passeng. Cars -- Mech. Syst.}, 2018.
+
+\bibitem{isah} A. Isah, A. Mohammed y A. Hamza, ``Electric power-assisted steering: A review,'' en \emph{Proc. 2nd Int. Conf. IEEE Nigeria Computer Chapter (NigeriaComputConf)}, Zaria, Nigeria, 2019, doi: 10.1109/NigeriaComputConf45974.2019.8949620.
+
+\bibitem{musa2021} A. Musa, M. Pipicelli, M. Spano, F. Tufano \emph{et al.}, ``A review of model predictive controls applied to advanced driver-assistance systems,'' \emph{Energies}, 2021.
+
+\bibitem{prado2020} Á. J. Prado, M. Torres-Torriti, J. Yuz y F. Auat Cheein, ``Tube-based nonlinear model predictive control for autonomous skid-steer mobile robots with tire--terrain interactions,'' \emph{Control Eng. Pract.}, 2020.
+
+\bibitem{kissai2017} M. Kissai, B. Monsuez, A. Tapus y D. Martinez, ``A new linear tire model with varying parameters,'' en \emph{Proc. 2nd IEEE Int. Conf. Intell. Transp. Eng. (ICITE)}, 2017.
+
+\bibitem{kim2023} S. H. Kim y K. K. K. Kim, ``Model predictive control for energy-efficient yaw-stabilizing torque vectoring in electric vehicles with four in-wheel motors,'' \emph{IEEE Access}, 2023.
+
+\bibitem{zhao2019} B. Zhao, N. Xu, H. Chen, K. Guo y Y. Huang, ``Stability control of electric vehicles with in-wheel motors by considering tire slip energy,'' \emph{Mech. Syst. Signal Process.}, 2019.
+
+\bibitem{pacejka2012} H. B. Pacejka, \emph{Tire and Vehicle Dynamics}, 3.ª ed. Oxford, U.K.: Butterworth-Heinemann, 2012.
+
+\bibitem{diehl2005} M. Diehl, H. G. Bock y J. P. Schlöder, ``A real-time iteration scheme for nonlinear optimization in optimal feedback control,'' \emph{SIAM J. Control Optim.}, vol. 43, no. 5, pp. 1714--1736, 2005.
+
+\bibitem{acado} B. Houska, H. J. Ferreau y M. Diehl, ``ACADO Toolkit---An open-source framework for automatic control and dynamic optimization,'' \emph{Optim. Control Appl. Methods}, vol. 32, no. 3, pp. 298--312, 2011.
+
+\bibitem{qpoases} H. J. Ferreau, C. Kirches, A. Potschka, H. G. Bock y M. Diehl, ``qpOASES: A parametric active-set algorithm for quadratic programming,'' \emph{Math. Program. Comput.}, vol. 6, no. 4, pp. 327--363, 2014.
+
+\bibitem{carla} A. Dosovitskiy, G. Ros, F. Codevilla, A. López y V. Koltun, ``CARLA: An open urban driving simulator,'' en \emph{Proc. 1st Conf. Robot Learning (CoRL)}, 2017, pp. 1--16.
+
+\bibitem{sklearn} F. Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J. Mach. Learn. Res.}, vol. 12, pp. 2825--2830, 2011.
+
+\bibitem{repo} E. Calle, E. C. Sarabia Yapuchura y B. I. Machaca Tancara, ``C-EPS-NMPC-inteligente: código, CAD y datos del proyecto MEC-650,'' GitHub, 2026. [En línea]. Disponible: \url{https://github.com/ErickCalle/C-EPS-NMPC-inteligente}
+
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,24 @@
+N = la/rp = 20.0
+Ángulo máximo de rueda: 35°  ->  volante: 657°
+Radio de giro mínimo (rueda interior a 35°): 4.86 m
+
+Ejemplo: theta_h = 90°  ->  x_r = 11.78 mm, delta = 4.505° (lineal theta_h/N = 4.500°)
+T_0^4 =
+ [[-0.8703  0.4925  0.     -0.3867]
+ [ 0.     -0.      1.      0.    ]
+ [ 0.4925  0.8703  0.      0.8323]
+ [ 0.      0.      0.      1.    ]]
+
+Error máximo de ida y vuelta directa->inversa: 1.78e-15 rad
+Error máximo de la aproximación lineal en ±700° de volante: 2.65°
+
+R (m) | delta_i (°) | delta_o (°) | theta_h interior (°) | theta_h bicicleta (°)
+  5.0 |       34.10 |       26.21 |                642.4 |                567.5
+  7.5 |       23.01 |       18.97 |                448.0 |                407.0
+ 10.0 |       17.19 |       14.80 |                338.8 |                314.1
+ 15.0 |       11.34 |       10.23 |                225.3 |                213.9
+ 20.0 |        8.44 |        7.81 |                168.2 |                161.7
+ 30.0 |        5.57 |        5.29 |                111.3 |                108.4
+ 50.0 |        3.31 |        3.21 |                 66.3 |                 65.2
+
+Figura y tabla guardadas en resultados
