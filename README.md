@@ -4,6 +4,8 @@ MEC-650 Mecatrónica II (UMSA), proyecto final.
 Autores: Erick Calle, Eloy Cristian Sarabia Yapuchura, Boris Ivan Machaca Tancara.
 Repositorio: https://github.com/ErickCalle/C-EPS-NMPC-inteligente
 
+Video de la simulación en CARLA: https://youtu.be/19JkjBH2g4o
+
 ## Contenido
 
 | Carpeta | Pilar | Contenido |

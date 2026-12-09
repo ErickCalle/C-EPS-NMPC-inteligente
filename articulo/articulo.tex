@@ -319,7 +319,7 @@ y es asintóticamente estable si todos sus autovalores cumplen $|\lambda| < 1$.
 
 \subsection{Control NMPC en CARLA}
 
-Las pruebas se hicieron con un Lincoln MKZ en CARLA (Fig.~\ref{fig:carla}) en cinco perfiles: MANUAL y PERF\_1 a PERF\_4, con consignas de 5, 10, 20 y 28~m/s. El NMPC convergió en el 100\,\% de las 9\,206 iteraciones registradas. La Fig.~\ref{fig:resultados} muestra una corrida completa: al subir la velocidad, $k_{assist}$ baja hasta 0,45 y el torque de asistencia se vuelve más moderado.
+Las pruebas se hicieron con un Lincoln MKZ en CARLA (Fig.~\ref{fig:carla}) en cinco perfiles: MANUAL y PERF\_1 a PERF\_4, con consignas de 5, 10, 20 y 28~m/s. Un video de la simulación muestra el funcionamiento del sistema en CARLA~\cite{video}. El NMPC convergió en el 100\,\% de las 9\,206 iteraciones registradas. La Fig.~\ref{fig:resultados} muestra una corrida completa: al subir la velocidad, $k_{assist}$ baja hasta 0,45 y el torque de asistencia se vuelve más moderado.
 
 \begin{figure}[t]
 \centering
@@ -431,7 +431,7 @@ Se smartizó una columna C-EPS integrando los cuatro pilares de la mecatrónica 
 
 Como trabajo futuro se propone: escalar la fuerza lateral del modelo a su valor físico para que el NMPC controle también la dinámica lateral; registrar $\dot\theta_m$ para mejorar el modelo de ML; medir el torque del conductor con un sensor real; estimar en línea el coeficiente de fricción del terreno; y validar el controlador sobre una columna EPS física con una plataforma embebida.
 
-\textbf{Disponibilidad del código.} El modelo CAD (STEP, STL y ensamble de SolidWorks), los scripts de cinemática, aprendizaje automático y estabilidad, el código de simulación en CARLA con el solver NMPC y los registros de datos están disponibles en el repositorio público del proyecto~\cite{repo}.
+\textbf{Disponibilidad del código.} El modelo CAD (STEP, STL y ensamble de SolidWorks), los scripts de cinemática, aprendizaje automático y estabilidad, el código de simulación en CARLA con el solver NMPC y los registros de datos están disponibles en el repositorio público del proyecto~\cite{repo}, y el video de la simulación en~\cite{video}.
 
 %======================================================================
 \begin{thebibliography}{99}
@@ -469,6 +469,8 @@ Como trabajo futuro se propone: escalar la fuerza lateral del modelo a su valor 
 \bibitem{carla} A. Dosovitskiy, G. Ros, F. Codevilla, A. López y V. Koltun, ``CARLA: An open urban driving simulator,'' en \emph{Proc. 1st Conf. Robot Learning (CoRL)}, 2017, pp. 1--16.
 
 \bibitem{sklearn} F. Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J. Mach. Learn. Res.}, vol. 12, pp. 2825--2830, 2011.
+
+\bibitem{video} E. Calle, E. C. Sarabia Yapuchura y B. I. Machaca Tancara, ``C-EPS inteligente con NMPC: simulación en CARLA,'' YouTube, 2026. [En línea]. Disponible: \url{https://youtu.be/19JkjBH2g4o}
 
 \bibitem{repo} E. Calle, E. C. Sarabia Yapuchura y B. I. Machaca Tancara, ``C-EPS-NMPC-inteligente: código, CAD y datos del proyecto MEC-650,'' GitHub, 2026. [En línea]. Disponible: \url{https://github.com/ErickCalle/C-EPS-NMPC-inteligente}
 
